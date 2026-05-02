@@ -96,6 +96,94 @@ function isDebugMode() {
     });
 }
 
+// 执行连接测试（async 函数）
+async function performConnectionTest(config) {
+    const { url, key, model } = config;
+
+    let baseUrl = url.replace(/\/+$/, '');
+    let endpoint = '';
+    if (baseUrl.endsWith('/chat/completions')) {
+        endpoint = baseUrl;
+    } else {
+        endpoint = `${baseUrl}/chat/completions`;
+    }
+
+    const startTime = Date.now();
+    try {
+        const response = await fetchWithTimeout(endpoint, {
+            method: 'POST',
+            headers: {
+                'Content-Type': 'application/json',
+                'Authorization': `Bearer ${key}`
+            },
+            body: JSON.stringify({
+                model: model || 'gpt-3.5-turbo',
+                messages: [{ role: 'user', content: 'Hi' }],
+                max_tokens: 5
+            })
+        }, 30000);
+
+        const endTime = Date.now();
+        const latency = endTime - startTime;
+        const data = await response.text();
+
+        let aiContent = "";
+        try {
+            const json = JSON.parse(data);
+            if (json.choices && json.choices[0]) {
+                if (json.choices[0].message) {
+                    aiContent = json.choices[0].message.content || json.choices[0].message.reasoning_content;
+                } else if (json.choices[0].text) {
+                    aiContent = json.choices[0].text;
+                } else if (json.choices[0].delta) {
+                    aiContent = json.choices[0].delta.content || json.choices[0].delta.reasoning_content;
+                }
+            }
+            if (!aiContent && json.content && Array.isArray(json.content)) {
+                aiContent = json.content[0].text;
+            }
+        } catch (e) {}
+
+        if (!aiContent && data) {
+            aiContent = "RAW: " + data.substring(0, 100).replace(/\n/g, ' ');
+        }
+
+        if (!response.ok) {
+            const errorInfo = parseError(new Error(`HTTP ${response.status}`), response);
+            return {
+                success: false,
+                status: response.status,
+                statusText: response.statusText,
+                latency: latency,
+                error: errorInfo.message,
+                errorType: errorInfo.type,
+                details: errorInfo.details,
+                aiConnectionContent: aiContent,
+                data: data
+            };
+        } else {
+            return {
+                success: true,
+                status: response.status,
+                statusText: response.statusText,
+                latency: latency,
+                aiConnectionContent: aiContent,
+                data: data
+            };
+        }
+    } catch (error) {
+        const errorInfo = parseError(error);
+        console.error('[Background] 连接测试失败:', errorInfo);
+        return {
+            success: false,
+            error: errorInfo.message,
+            errorType: errorInfo.type,
+            details: errorInfo.details,
+            status: errorInfo.status
+        };
+    }
+}
+
 function toStorageSubtitleItem(subtitle) {
     const safeSubtitle = subtitle && typeof subtitle === 'object' ? subtitle : {};
     return {
@@ -302,91 +390,9 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
 
     // 2. AI Connection Test Proxy
     if (message.action === 'testConnection') {
-        const { url, key, model } = message.config;
-
-        let baseUrl = url.replace(/\/+$/, '');
-        let endpoint = '';
-        if (baseUrl.endsWith('/chat/completions')) {
-            endpoint = baseUrl;
-        } else {
-            endpoint = `${baseUrl}/chat/completions`;
-        }
-
-        const startTime = Date.now();
-        try {
-            const response = await fetchWithTimeout(endpoint, {
-                method: 'POST',
-                headers: {
-                    'Content-Type': 'application/json',
-                    'Authorization': `Bearer ${key}`
-                },
-                body: JSON.stringify({
-                    model: model || 'gpt-3.5-turbo',
-                    messages: [{ role: 'user', content: 'Hi' }],
-                    max_tokens: 5
-                })
-            }, 30000);
-
-            const endTime = Date.now();
-            const latency = endTime - startTime;
-            const data = await response.text();
-
-            let aiContent = "";
-            try {
-                const json = JSON.parse(data);
-                if (json.choices && json.choices[0]) {
-                    if (json.choices[0].message) {
-                        aiContent = json.choices[0].message.content || json.choices[0].message.reasoning_content;
-                    } else if (json.choices[0].text) {
-                        aiContent = json.choices[0].text;
-                    } else if (json.choices[0].delta) {
-                        aiContent = json.choices[0].delta.content || json.choices[0].delta.reasoning_content;
-                    }
-                }
-                if (!aiContent && json.content && Array.isArray(json.content)) {
-                    aiContent = json.content[0].text;
-                }
-            } catch (e) {}
-
-            if (!aiContent && data) {
-                aiContent = "RAW: " + data.substring(0, 100).replace(/\n/g, ' ');
-            }
-
-            if (!response.ok) {
-                const errorInfo = parseError(new Error(`HTTP ${response.status}`), response);
-                sendResponse({
-                    success: false,
-                    status: response.status,
-                    statusText: response.statusText,
-                    latency: latency,
-                    error: errorInfo.message,
-                    errorType: errorInfo.type,
-                    details: errorInfo.details,
-                    aiConnectionContent: aiContent,
-                    data: data
-                });
-            } else {
-                sendResponse({
-                    success: true,
-                    status: response.status,
-                    statusText: response.statusText,
-                    latency: latency,
-                    aiConnectionContent: aiContent,
-                    data: data
-                });
-            }
-        } catch (error) {
-            const errorInfo = parseError(error);
-            console.error('[Background] 连接测试失败:', errorInfo);
-            sendResponse({
-                success: false,
-                error: errorInfo.message,
-                errorType: errorInfo.type,
-                details: errorInfo.details,
-                status: errorInfo.status
-            });
-        }
-
+        performConnectionTest(message.config).then((result) => {
+            sendResponse(result);
+        });
         return true; // Keep channel open for async response
     }
 

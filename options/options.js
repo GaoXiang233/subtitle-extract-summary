@@ -128,7 +128,7 @@ document.addEventListener('DOMContentLoaded', () => {
         const newTheme = currentTheme === 'light' ? 'dark' : 'light';
         document.documentElement.setAttribute('data-theme', newTheme);
         localStorage.setItem('subtitleTheme', newTheme);
-        showToast(`已切换到${newTheme === 'dark' ? '深色' : '浅色'}模式', 'success');
+        showToast(`已切换到${newTheme === 'dark' ? '深色' : '浅色'}模式`, 'success');
     }
 
     // ===== Toast 功能 =====
